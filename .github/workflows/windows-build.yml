@@ -39,6 +39,7 @@ jobs:
 
     env:
       VULKAN_SDK_VERSION: "1.4.357.0"
+      LLVM_MINGW_VERSION: "20260617"
 
     steps:
       - name: Checkout
@@ -73,27 +74,59 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$sdkRoot"
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $sdkRoot "Bin")
 
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "llvm-mingw.zip"
+          $toolchainRoot = Join-Path $env:RUNNER_TEMP "llvm-mingw"
+
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/tags/$env:LLVM_MINGW_VERSION"
+          $asset = $release.assets | Where-Object { $_.name -match "ucrt-x86_64" -and $_.name.EndsWith(".zip") } | Select-Object -First 1
+          if (!$asset) {
+            throw "Could not find the LLVM-MinGW UCRT x86_64 archive for $env:LLVM_MINGW_VERSION"
+          }
+
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $toolchainRoot
+
+          $clang = Get-ChildItem -Path $toolchainRoot -Filter clang.exe -Recurse | Select-Object -First 1
+          if (!$clang) {
+            throw "LLVM-MinGW clang.exe was not found after extraction"
+          }
+
+          $bin = $clang.Directory.FullName
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_BIN=$bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+
       - name: Configure
-        run: >
-          cmake -S . -B build
-          -G "Visual Studio 17 2022"
-          -A x64
-          -DNX_GAME=wonder
-          -DNX_GAME_LIBRARY=ON
-          -DNX_TESTS=OFF
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER="$env:LLVM_MINGW_BIN/clang.exe" `
+            -DCMAKE_CXX_COMPILER="$env:LLVM_MINGW_BIN/clang++.exe" `
+            -DNX_GAME=wonder `
+            -DNX_GAME_LIBRARY=ON `
+            -DNX_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed: $LASTEXITCODE" }
 
       - name: Build
-        run: cmake --build build --config Release --target wonder --parallel 2
+        shell: pwsh
+        run: |
+          cmake --build build --target wonder --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Windows build failed: $LASTEXITCODE" }
 
       - name: Prepare build artifact
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $outputDir = Join-Path $PWD "build\Release"
+          $outputDir = Join-Path $PWD "build"
           $artifactDir = Join-Path $PWD "artifacts"
           New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
 
-          $requiredFiles = @("wonder.exe", "wonder-launcher.exe", "renhdrum.dll")
+          $requiredFiles = @("wonder.exe", "wonder-launcher.exe", "renhdrum.dll", "libc++.dll", "libunwind.dll")
           foreach ($name in $requiredFiles) {
             $source = Join-Path $outputDir $name
             if (!(Test-Path $source)) {
@@ -112,6 +145,7 @@ jobs:
             "Configuration: Release"
             "Game: wonder"
             "NX_GAME_LIBRARY: ON"
+            "Toolchain: LLVM-MinGW UCRT x86_64"
             ""
             "This artifact contains the runtime/launcher only."
             "wonder_game.dll is not built because the repository does not contain the private generated game code."
