@@ -24,8 +24,8 @@ namespace {
 
 struct Dsp;  // RenHdcDualSenseDsp, opaque
 
-// RenHDrum's C ABI (include/renhdrum.h): any 0.5.x keeps it
-constexpr uint32_t kAbi = 0x000500;
+// RenHDrum's C ABI (include/renhdrum.h): any 0.7.x keeps it
+constexpr uint32_t kAbi = 0x000700;
 constexpr float kFreqLow = 160.0f, kFreqHigh = 320.0f;  // the game's own when it sends none
 constexpr int64_t kStaleMs = 250;                       // a side the game stopped sending to goes silent
 constexpr int64_t kIdleCloseMs = 30000;                 // the controller is let go of after this long quiet
