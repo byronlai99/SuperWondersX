@@ -1,0 +1,126 @@
+name: Windows Build
+
+on:
+  push:
+    branches:
+      - main
+      - feature/dkb-guide-button
+    paths:
+      - ".github/workflows/windows-build.yml"
+      - "CMakeLists.txt"
+      - "VERSION"
+      - "assets/**"
+      - "games/wonder/**"
+      - "runtime/**"
+      - "third_party/imgui/**"
+      - "third_party/renhdrum/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/windows-build.yml"
+      - "CMakeLists.txt"
+      - "VERSION"
+      - "assets/**"
+      - "games/wonder/**"
+      - "runtime/**"
+      - "third_party/imgui/**"
+      - "third_party/renhdrum/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64 runtime
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    env:
+      VULKAN_SDK_VERSION: "1.4.357.0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdkRoot = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          $installer = Join-Path $env:RUNNER_TEMP "vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+          $downloadUrl = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkan_sdk.exe?Human=true"
+
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer
+
+          $expectedSha256 = "81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d"
+          $actualSha256 = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Vulkan SDK SHA-256 mismatch. Expected $expectedSha256, got $actualSha256"
+          }
+
+          & $installer --root $sdkRoot --accept-licenses --default-answer --confirm-command install copy_only=1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Vulkan SDK installer failed with exit code $LASTEXITCODE"
+          }
+
+          if (!(Test-Path (Join-Path $sdkRoot "Include\vulkan\vulkan.h")) -or
+              !(Test-Path (Join-Path $sdkRoot "Bin\glslc.exe"))) {
+            throw "Vulkan SDK installation is missing Vulkan headers or glslc.exe"
+          }
+
+          Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$sdkRoot"
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $sdkRoot "Bin")
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -G "Visual Studio 17 2022"
+          -A x64
+          -DNX_GAME=wonder
+          -DNX_GAME_LIBRARY=ON
+          -DNX_TESTS=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --target wonder --parallel 2
+
+      - name: Prepare build artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outputDir = Join-Path $PWD "build\Release"
+          $artifactDir = Join-Path $PWD "artifacts"
+          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+
+          $requiredFiles = @("wonder.exe", "wonder-launcher.exe", "renhdrum.dll")
+          foreach ($name in $requiredFiles) {
+            $source = Join-Path $outputDir $name
+            if (!(Test-Path $source)) {
+              throw "Expected build output not found: $source"
+            }
+            Copy-Item -Path $source -Destination $artifactDir
+          }
+
+          $mapFile = Join-Path $outputDir "wonder.map"
+          if (Test-Path $mapFile) {
+            Copy-Item -Path $mapFile -Destination $artifactDir
+          }
+
+          @(
+            "SuperWondersX Windows x64 runtime build"
+            "Configuration: Release"
+            "Game: wonder"
+            "NX_GAME_LIBRARY: ON"
+            ""
+            "This artifact contains the runtime/launcher only."
+            "wonder_game.dll is not built because the repository does not contain the private generated game code."
+          ) | Set-Content -Path (Join-Path $artifactDir "BUILD-INFO.txt") -Encoding utf8
+
+      - name: Upload Windows runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperWondersX-Windows-runtime
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
