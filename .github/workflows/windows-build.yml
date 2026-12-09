@@ -39,7 +39,7 @@ jobs:
 
     env:
       VULKAN_SDK_VERSION: "1.4.357.0"
-      LLVM_MINGW_VERSION: "20260617"
+      LLVM_MINGW_VERSION: "20261202"
 
     steps:
       - name: Checkout
@@ -80,23 +80,29 @@ jobs:
           $ErrorActionPreference = "Stop"
           $archive = Join-Path $env:RUNNER_TEMP "llvm-mingw.zip"
           $toolchainRoot = Join-Path $env:RUNNER_TEMP "llvm-mingw"
+          $downloadUrl = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64.zip"
 
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/tags/$env:LLVM_MINGW_VERSION"
-          $asset = $release.assets | Where-Object { $_.name -match "ucrt-x86_64" -and $_.name.EndsWith(".zip") } | Select-Object -First 1
-          if (!$asset) {
-            throw "Could not find the LLVM-MinGW UCRT x86_64 archive for $env:LLVM_MINGW_VERSION"
-          }
-
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $archive
           Expand-Archive -Path $archive -DestinationPath $toolchainRoot
 
-          $clang = Get-ChildItem -Path $toolchainRoot -Filter clang.exe -Recurse | Select-Object -First 1
-          if (!$clang) {
-            throw "LLVM-MinGW clang.exe was not found after extraction"
+          $bin = Join-Path $toolchainRoot "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64\\bin"
+          $clang = Join-Path $bin "x86_64-w64-mingw32-clang.exe"
+          $clangxx = Join-Path $bin "x86_64-w64-mingw32-clang++.exe"
+
+          foreach ($compiler in @($clang, $clangxx)) {
+            if (!(Test-Path $compiler)) {
+              throw "LLVM-MinGW compiler not found: $compiler"
+            }
           }
 
-          $bin = $clang.Directory.FullName
+          & $clang --version
+          if ($LASTEXITCODE -ne 0) {
+            throw "LLVM-MinGW compiler check failed: $LASTEXITCODE"
+          }
+
           Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_BIN=$bin"
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_C_COMPILER=$clang"
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_CXX_COMPILER=$clangxx"
           Add-Content -Path $env:GITHUB_PATH -Value $bin
 
       - name: Configure
@@ -105,8 +111,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_C_COMPILER="$env:LLVM_MINGW_BIN/clang.exe" `
-            -DCMAKE_CXX_COMPILER="$env:LLVM_MINGW_BIN/clang++.exe" `
+            -DCMAKE_C_COMPILER="$env:LLVM_MINGW_C_COMPILER" `
+            -DCMAKE_CXX_COMPILER="$env:LLVM_MINGW_CXX_COMPILER" `
             -DNX_GAME=wonder `
             -DNX_GAME_LIBRARY=ON `
             -DNX_TESTS=OFF
