@@ -2306,8 +2306,10 @@ void rumble_player_hd(unsigned player, const float left[4], const float right[4]
         for (size_t k = 0; k < 2; ++k) {
             SDL_Gamepad* pad = m.device[k] >= 0 ? g_gamepads[size_t(m.device[k])] : nullptr;
             if (!pad || SDL_GetGamepadType(pad) != SDL_GAMEPAD_TYPE_PS5) continue;
-            if (SDL_GetGamepadConnectionState(pad) == SDL_JOYSTICK_CONNECTION_WIRELESS) continue;  // Bluetooth: the plain rumble
-            dualsense::play(uint32_t(m.id[k]), left, right, g_pc_settings.rumble);
+            const bool bluetooth = SDL_GetGamepadConnectionState(pad) == SDL_JOYSTICK_CONNECTION_WIRELESS;
+            SDL_Joystick* joystick = SDL_GetGamepadJoystick(pad);
+            const char* path = bluetooth && joystick ? SDL_GetJoystickPath(joystick) : nullptr;
+            dualsense::play(uint32_t(m.id[k]), path, bluetooth, left, right, g_pc_settings.rumble);
         }
     }
     const float strength = float(std::clamp(g_pc_settings.rumble, 0, 100)) / 100.0f;

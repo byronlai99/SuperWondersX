@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/dkb-guide-button
+      - feature/renhdrum-bluetooth
     paths:
       - ".github/workflows/windows-build.yml"
       - "CMakeLists.txt"
