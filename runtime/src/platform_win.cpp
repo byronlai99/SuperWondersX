@@ -1893,6 +1893,7 @@ static bool join_held(const RawPad& r, JoyCon side) {
 // A controller made of one or two devices: PcPhysicalButton presses and sticks (y up)
 struct ControllerInput {
     bool down[kPcControlCount]{};
+    bool guide = false;  // physical Guide / Home; not one of the remappable game actions
     int lx = 0, ly = 0, rx = 0, ry = 0;
 };
 static void add_full(ControllerInput& c, const RawPad& r, size_t slot) {
@@ -1902,6 +1903,7 @@ static void add_full(ControllerInput& c, const RawPad& r, size_t slot) {
     c.down[PcTriggerL] = trigger_down(r.a[SDL_GAMEPAD_AXIS_LEFT_TRIGGER]);
     c.down[PcTriggerR] = trigger_down(r.a[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER]);
     c.down[PcStart] = r.b[SDL_GAMEPAD_BUTTON_START], c.down[PcBack] = r.b[SDL_GAMEPAD_BUTTON_BACK];
+    c.guide = r.b[SDL_GAMEPAD_BUTTON_GUIDE];  // SDL's dedicated Guide / Home button
     c.down[PcStickL] = r.b[SDL_GAMEPAD_BUTTON_LEFT_STICK], c.down[PcStickR] = r.b[SDL_GAMEPAD_BUTTON_RIGHT_STICK];
     c.down[PcLeft] = r.b[SDL_GAMEPAD_BUTTON_DPAD_LEFT], c.down[PcUp] = r.b[SDL_GAMEPAD_BUTTON_DPAD_UP];
     c.down[PcRight] = r.b[SDL_GAMEPAD_BUTTON_DPAD_RIGHT], c.down[PcDown] = r.b[SDL_GAMEPAD_BUTTON_DPAD_DOWN];
@@ -2089,6 +2091,7 @@ static PlayerInputs sample_players_uncached() {
             }
             present[slot] = true;
             if (slot == 0) {
+                overlay::guide_button(in.guide);
                 for (size_t k = 0; k < kPcControlCount; ++k) {
                     if (pc_menu_open() && in.down[k] && !g_previous_controller_state[k]) pc_menu_capture_controller_button(int(k));
                     g_previous_controller_state[k] = in.down[k];

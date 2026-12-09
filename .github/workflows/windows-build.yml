@@ -1,0 +1,167 @@
+name: Windows Build
+
+on:
+  push:
+    branches:
+      - main
+      - feature/dkb-guide-button
+    paths:
+      - ".github/workflows/windows-build.yml"
+      - "CMakeLists.txt"
+      - "VERSION"
+      - "assets/**"
+      - "games/wonder/**"
+      - "runtime/**"
+      - "third_party/imgui/**"
+      - "third_party/renhdrum/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/windows-build.yml"
+      - "CMakeLists.txt"
+      - "VERSION"
+      - "assets/**"
+      - "games/wonder/**"
+      - "runtime/**"
+      - "third_party/imgui/**"
+      - "third_party/renhdrum/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64 runtime
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    env:
+      VULKAN_SDK_VERSION: "1.4.357.0"
+      LLVM_MINGW_VERSION: "20261202"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdkRoot = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          $installer = Join-Path $env:RUNNER_TEMP "vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+          $downloadUrl = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkan_sdk.exe?Human=true"
+
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer
+
+          $expectedSha256 = "81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d"
+          $actualSha256 = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Vulkan SDK SHA-256 mismatch. Expected $expectedSha256, got $actualSha256"
+          }
+
+          & $installer --root $sdkRoot --accept-licenses --default-answer --confirm-command install copy_only=1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Vulkan SDK installer failed with exit code $LASTEXITCODE"
+          }
+
+          if (!(Test-Path (Join-Path $sdkRoot "Include\vulkan\vulkan.h")) -or
+              !(Test-Path (Join-Path $sdkRoot "Bin\glslc.exe"))) {
+            throw "Vulkan SDK installation is missing Vulkan headers or glslc.exe"
+          }
+
+          Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$sdkRoot"
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $sdkRoot "Bin")
+
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "llvm-mingw.zip"
+          $toolchainRoot = Join-Path $env:RUNNER_TEMP "llvm-mingw"
+          $downloadUrl = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64.zip"
+
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $toolchainRoot
+
+          $toolchainDir = Join-Path $toolchainRoot "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64"
+          $bin = Join-Path $toolchainDir "bin"
+          $clang = Join-Path $bin "x86_64-w64-mingw32-clang.exe"
+          $clangxx = Join-Path $bin "x86_64-w64-mingw32-clang++.exe"
+
+          foreach ($compiler in @($clang, $clangxx)) {
+            if (!(Test-Path $compiler)) {
+              throw "LLVM-MinGW compiler not found: $compiler"
+            }
+          }
+
+          & $clang --version
+          if ($LASTEXITCODE -ne 0) {
+            throw "LLVM-MinGW compiler check failed: $LASTEXITCODE"
+          }
+
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_BIN=$bin"
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_C_COMPILER=$clang"
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_MINGW_CXX_COMPILER=$clangxx"
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER="$env:LLVM_MINGW_C_COMPILER" `
+            -DCMAKE_CXX_COMPILER="$env:LLVM_MINGW_CXX_COMPILER" `
+            -DNX_GAME=wonder `
+            -DNX_GAME_LIBRARY=ON `
+            -DNX_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed: $LASTEXITCODE" }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build --target wonder --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Windows build failed: $LASTEXITCODE" }
+
+      - name: Prepare build artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outputDir = Join-Path $PWD "build"
+          $artifactDir = Join-Path $PWD "artifacts"
+          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+
+          $requiredFiles = @("wonder.exe", "wonder-launcher.exe", "renhdrum.dll", "libc++.dll", "libunwind.dll")
+          foreach ($name in $requiredFiles) {
+            $source = Join-Path $outputDir $name
+            if (!(Test-Path $source)) {
+              throw "Expected build output not found: $source"
+            }
+            Copy-Item -Path $source -Destination $artifactDir
+          }
+
+          $mapFile = Join-Path $outputDir "wonder.map"
+          if (Test-Path $mapFile) {
+            Copy-Item -Path $mapFile -Destination $artifactDir
+          }
+
+          @(
+            "SuperWondersX Windows x64 runtime build"
+            "Configuration: Release"
+            "Game: wonder"
+            "NX_GAME_LIBRARY: ON"
+            "Toolchain: LLVM-MinGW UCRT x86_64"
+            ""
+            "This artifact contains the runtime/launcher only."
+            "wonder_game.dll is not built because the repository does not contain the private generated game code."
+          ) | Set-Content -Path (Join-Path $artifactDir "BUILD-INFO.txt") -Encoding utf8
+
+      - name: Upload Windows runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperWondersX-Windows-runtime
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
