@@ -85,7 +85,8 @@ jobs:
           Invoke-WebRequest -Uri $downloadUrl -OutFile $archive
           Expand-Archive -Path $archive -DestinationPath $toolchainRoot
 
-          $bin = Join-Path $toolchainRoot "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64\\bin"
+          $toolchainDir = Join-Path $toolchainRoot "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64"
+          $bin = Join-Path $toolchainDir "bin"
           $clang = Join-Path $bin "x86_64-w64-mingw32-clang.exe"
           $clangxx = Join-Path $bin "x86_64-w64-mingw32-clang++.exe"
 
