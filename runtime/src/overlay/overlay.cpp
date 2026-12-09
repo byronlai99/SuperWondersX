@@ -21,6 +21,7 @@ static inline std::filesystem::path nx_u8path(std::string_view s) { return std::
 
 #include "overlay/overlay_internal.h"
 #include "overlay/overlay_ui.h"
+#include "overlay/option_rows.h"
 #include "discord_rpc.h"
 #include "nextendo_client.h"
 
@@ -502,6 +503,8 @@ void filter_pad(plat::PadState& p) {
         uint64_t pressed = p.buttons & ~g_previous_buttons;
         if (pressed & plat::kL) g_tab_request = (g_tab + menu_tab_count() - 1) % menu_tab_count();
         if (pressed & plat::kR) g_tab_request = (g_tab + 1) % menu_tab_count();
+        if (pressed & plat::kZL) rows::scroll_top();
+        if (pressed & plat::kZR) rows::scroll_bottom();
     }
     g_previous_buttons = p.buttons;
     if (taking_input() || combo_now) p = plat::PadState{};
